@@ -272,6 +272,134 @@ def test_multiple_lookup_dynamic_ref_to_nondynamic_ref():
     assert fourth.contents == two.contents
 
 
+def test_ref_inside_dynamic_anchor_target_resolves_against_its_resource():
+    base = referencing.jsonschema.DRAFT202012.create_resource(
+        {
+            "$id": "https://example.com/schemas/base.schema.json",
+            "$defs": {"ext": {"$dynamicAnchor": "ext"}},
+        },
+    )
+    extension = referencing.jsonschema.DRAFT202012.create_resource(
+        {
+            "$id": "https://example.com/schemas/extension.schema.json",
+            "$ref": "base.schema.json",
+            "$defs": {
+                "ext": {
+                    "$dynamicAnchor": "ext",
+                    "properties": {"b": {"$ref": "#/$defs/B"}},
+                },
+                "B": {"type": "string"},
+            },
+        },
+    )
+    resolver = (
+        Registry()
+        .with_resources(
+            [
+                (
+                    "https://example.com/schemas/base.schema.json",
+                    base,
+                ),
+                (
+                    "https://example.com/schemas/extension.schema.json",
+                    extension,
+                ),
+            ],
+        )
+        .resolver()
+    )
+
+    in_extension = resolver.lookup(
+        "https://example.com/schemas/extension.schema.json",
+    )
+    in_base = in_extension.resolver.lookup("base.schema.json")
+    dynamic = in_base.resolver.lookup("#ext")
+    resolved = dynamic.resolver.lookup("#/$defs/B")
+
+    assert resolved.contents == {"type": "string"}
+    assert (
+        resolved.resolver._base_uri
+        == "https://example.com/schemas/extension.schema.json"
+    )
+
+
+def test_ref_inside_dynamic_anchor_target_with_its_own_relative_id():
+    base = referencing.jsonschema.DRAFT202012.create_resource(
+        {
+            "$id": "https://example.com/other/base.schema.json",
+            "$defs": {"ext": {"$dynamicAnchor": "ext"}},
+        },
+    )
+    extension = referencing.jsonschema.DRAFT202012.create_resource(
+        {
+            "$id": "extension.schema.json",
+            "$ref": "../other/base.schema.json",
+            "$dynamicAnchor": "ext",
+            "properties": {"b": {"$ref": "B.json"}},
+        },
+    )
+    b = referencing.jsonschema.DRAFT202012.create_resource({"type": "integer"})
+    resolver = (
+        Registry()
+        .with_resources(
+            [
+                ("https://example.com/other/base.schema.json", base),
+                (
+                    "https://example.com/schemas/extension.schema.json",
+                    extension,
+                ),
+                ("https://example.com/schemas/B.json", b),
+            ],
+        )
+        .resolver()
+    )
+
+    in_extension = resolver.lookup(
+        "https://example.com/schemas/extension.schema.json",
+    )
+    in_base = in_extension.resolver.lookup(
+        "https://example.com/other/base.schema.json",
+    )
+    dynamic = in_base.resolver.lookup("#ext")
+    resolved = dynamic.resolver.lookup("B.json")
+
+    assert resolved.contents == {"type": "integer"}
+    assert resolved.resolver._base_uri == "https://example.com/schemas/B.json"
+
+
+def test_dynamic_anchor_without_override_resolves_in_its_own_resource():
+    base = referencing.jsonschema.DRAFT202012.create_resource(
+        {
+            "$id": "https://example.com/schemas/base.schema.json",
+            "$defs": {
+                "ext": {
+                    "$dynamicAnchor": "ext",
+                    "properties": {"b": {"$ref": "#/$defs/B"}},
+                },
+                "B": {"type": "string"},
+            },
+        },
+    )
+    resolver = (
+        Registry()
+        .with_resource(
+            "https://example.com/schemas/base.schema.json",
+            base,
+        )
+        .resolver()
+    )
+
+    in_base = resolver.lookup("https://example.com/schemas/base.schema.json")
+    dynamic = in_base.resolver.lookup("#ext")
+    resolved = dynamic.resolver.lookup("#/$defs/B")
+
+    assert resolved.contents == {"type": "string"}
+    assert (
+        resolved.resolver._base_uri
+        == "https://example.com/schemas/base.schema.json"
+    )
+
+
 def test_lookup_trivial_recursive_ref():
     one = referencing.jsonschema.DRAFT201909.create_resource(
         {"$recursiveAnchor": True},
